@@ -1,0 +1,830 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <link rel="icon" href="data:," />
+    <title>CSV转INSERT生成器</title>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <style>
+      :root {
+        --bg: #f2f3f1;
+        --surface: #ffffff;
+        --surface-2: #e9ebe8;
+        --ink: #1c2422;
+        --ink-2: #4c5854;
+        --ink-3: #7d8a86;
+        --line: #d5d9d6;
+        --accent: #0e7a6d;
+        --accent-ink: #ffffff;
+        --accent-soft: #e0f0ed;
+        --warn-bg: #fdf3e0;
+        --warn-line: #e5c07b;
+        --warn-ink: #7a5410;
+        --err-bg: #fbe9e7;
+        --err-ink: #9c2b1e;
+        --code-bg: #14201d;
+        --code-ink: #d9ece7;
+        --radius: 10px;
+        --mono: ui-monospace, "SF Mono", "Cascadia Code", Consolas, "Roboto Mono", monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #101413;
+          --surface: #1a201e;
+          --surface-2: #232a28;
+          --ink: #e6ebe9;
+          --ink-2: #a9b6b2;
+          --ink-3: #7d8a86;
+          --line: #333d3a;
+          --accent: #2cb39f;
+          --accent-ink: #0b1512;
+          --accent-soft: #17332e;
+          --warn-bg: #3a2f16;
+          --warn-line: #8a6d2f;
+          --warn-ink: #f0cf8a;
+          --err-bg: #3d1d18;
+          --err-ink: #f0a294;
+          --code-bg: #0b100f;
+          --code-ink: #cfe6df;
+        }
+      }
+      * { box-sizing: border-box; }
+      html { -webkit-text-size-adjust: 100%; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--ink);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans SC", sans-serif;
+        font-size: 15px;
+        line-height: 1.55;
+      }
+      button, select, input, textarea { font: inherit; color: inherit; }
+      button, select, input:not([type="checkbox"]), textarea { min-height: 2.5rem; }
+      .wrap { max-width: 1180px; margin: 0 auto; padding: 20px 16px 56px; }
+
+      header.page-head { padding: 10px 2px 18px; }
+      header.page-head h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: .01em; }
+      header.page-head p { margin: 0; color: var(--ink-2); max-width: 46em; }
+      header.page-head p b { color: var(--ink); font-weight: 600; }
+
+      .layout { display: grid; grid-template-columns: 1fr; gap: 16px; }
+      @media (min-width: 960px) {
+        .layout { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); align-items: start; }
+        .col-out { position: sticky; top: 16px; }
+      }
+
+      section.panel {
+        background: var(--surface);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        padding: 16px;
+        margin-bottom: 16px;
+      }
+      .panel-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 12px; }
+      .step-no {
+        font-family: var(--mono); font-size: 12px; font-weight: 700;
+        color: var(--accent); border: 1px solid var(--accent);
+        border-radius: 999px; padding: 1px 8px; white-space: nowrap;
+      }
+      .panel-head h2 { font-size: 16px; margin: 0; }
+      .panel-head .hint { margin-left: auto; font-size: 12.5px; color: var(--ink-3); text-align: right; }
+
+      /* dropzone */
+      .dropzone {
+        border: 1.5px dashed var(--line);
+        border-radius: var(--radius);
+        padding: 22px 14px;
+        text-align: center;
+        cursor: pointer;
+        background: var(--surface);
+        transition: border-color .15s, background .15s;
+      }
+      .dropzone:hover, .dropzone:focus-visible { border-color: var(--accent); outline: none; }
+      .dropzone.dragging { border-color: var(--accent); background: var(--accent-soft); }
+      .dropzone .dz-title { font-weight: 600; font-size: 15px; }
+      .dropzone .dz-sub { color: var(--ink-3); font-size: 13px; margin-top: 2px; }
+      .file-info {
+        display: none; margin-top: 10px; padding: 9px 12px;
+        background: var(--accent-soft); border-radius: 8px;
+        font-size: 13.5px; align-items: center; gap: 8px; flex-wrap: wrap;
+      }
+      .file-info.show { display: flex; }
+      .file-info .fname { font-weight: 600; word-break: break-all; }
+      .file-info button { margin-left: auto; }
+
+      .or-line { display: flex; align-items: center; gap: 10px; color: var(--ink-3); font-size: 12.5px; margin: 14px 0 10px; }
+      .or-line::before, .or-line::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
+
+      textarea.paste {
+        width: 100%; min-height: 110px; resize: vertical;
+        border: 1px solid var(--line); border-radius: 8px;
+        background: var(--surface); padding: 10px 12px;
+        font-family: var(--mono); font-size: 12.5px; line-height: 1.5;
+      }
+      textarea.paste:focus { border-color: var(--accent); outline: 2px solid var(--accent-soft); }
+      .row-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+
+      button {
+        border: 1px solid var(--line); background: var(--surface);
+        border-radius: 8px; padding: 6px 14px; cursor: pointer; font-size: 14px;
+      }
+      button:hover { border-color: var(--ink-3); }
+      button.primary {
+        background: var(--accent); border-color: var(--accent);
+        color: var(--accent-ink); font-weight: 600;
+      }
+      button.primary:hover { filter: brightness(1.07); }
+      button.ghost { border-color: transparent; background: transparent; color: var(--accent); padding: 6px 8px; }
+      button:disabled { opacity: .45; cursor: not-allowed; }
+      button.copied { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+
+      /* settings form */
+      .form-grid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+      @media (min-width: 560px) { .form-grid { grid-template-columns: 1fr 1fr; } }
+      .field label.lbl { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 5px; }
+      .field input[type="text"], .field select {
+        width: 100%; border: 1px solid var(--line); border-radius: 8px;
+        background: var(--surface); padding: 6px 10px;
+      }
+      .field input[type="text"] { font-family: var(--mono); font-size: 14px; }
+      .field input:focus, .field select:focus { border-color: var(--accent); outline: 2px solid var(--accent-soft); }
+      .field .note { font-size: 12px; color: var(--ink-3); margin-top: 4px; }
+      .checkline { display: flex; align-items: center; gap: 10px; min-height: 2.5rem; cursor: pointer; padding: 4px 0; }
+      .checkline input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent); flex: none; }
+      .checkline span { font-size: 14px; }
+      .checkline small { display: block; color: var(--ink-3); font-size: 12px; }
+
+      /* column type table / preview */
+      .table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+      table { border-collapse: collapse; width: 100%; font-size: 13px; }
+      th, td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; }
+      thead th { background: var(--surface-2); font-weight: 600; white-space: nowrap; }
+      tbody tr:last-child td { border-bottom: none; }
+      td.mono, th.mono { font-family: var(--mono); font-size: 12.5px; }
+      td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+      .col-name-input {
+        width: 100%; min-width: 110px; border: 1px solid transparent; border-radius: 6px;
+        background: transparent; padding: 4px 6px; font-family: var(--mono); font-size: 12.5px; min-height: 2rem;
+      }
+      .col-name-input:hover, .col-name-input:focus { border-color: var(--line); background: var(--surface); outline: none; }
+      select.type-sel { min-height: 2rem; padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 13px; }
+      .type-tag { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); }
+      .null-cell { color: var(--ink-3); font-style: italic; }
+      .empty-note { padding: 18px 12px; text-align: center; color: var(--ink-3); font-size: 13.5px; }
+
+      /* warnings */
+      .warn-box { display: none; border: 1px solid var(--warn-line); background: var(--warn-bg); color: var(--warn-ink); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; font-size: 13.5px; }
+      .warn-box.show { display: block; }
+      .warn-box ul { margin: 4px 0 2px; padding-left: 20px; }
+      .warn-box li { margin: 3px 0; }
+      .err-box { display: none; border: 1px solid var(--err-ink); background: var(--err-bg); color: var(--err-ink); border-radius: 8px; padding: 10px 14px; margin-bottom: 12px; font-size: 13.5px; }
+      .err-box.show { display: block; }
+
+      /* output */
+      .stats-line { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; color: var(--ink-2); margin-bottom: 10px; font-variant-numeric: tabular-nums; }
+      .stats-line b { color: var(--ink); font-weight: 600; }
+      .sql-box {
+        background: var(--code-bg); color: var(--code-ink);
+        border-radius: 8px; padding: 14px; overflow: auto; max-height: 560px;
+      }
+      .sql-box pre { margin: 0; font-family: var(--mono); font-size: 12.5px; line-height: 1.6; white-space: pre; }
+      .sql-box .placeholder { color: #8fa8a1; font-family: inherit; white-space: normal; }
+      .out-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+      .gen-row { margin-top: 14px; }
+      .gen-row button { width: 100%; min-height: 2.9rem; font-size: 15px; }
+
+      footer.page-foot { color: var(--ink-3); font-size: 12.5px; margin-top: 8px; padding: 0 2px; }
+      .hidden { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="page-head">
+        <h1>CSV 转 INSERT 生成器</h1>
+        <p>把 CSV / Excel 文件变成<b>可直接执行的 INSERT 语句</b>：自动推断列类型、多值批量插入、科学计数法自动展开、单引号自动转义、空值转 NULL。所有处理都在本机浏览器里完成。</p>
+      </header>
+
+      <div class="layout">
+        <div class="col-in">
+          <!-- 1. 数据来源 -->
+          <section class="panel">
+            <div class="panel-head">
+              <span class="step-no">STEP 1</span>
+              <h2>数据来源</h2>
+              <span class="hint">.csv / .tsv / .xlsx / .xls，或直接粘贴</span>
+            </div>
+
+            <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="选择或拖入数据文件">
+              <div class="dz-title">把文件拖到这里，或点这里选择</div>
+              <div class="dz-sub">支持 CSV、TSV、Excel（.xlsx / .xls），只读第一个工作表</div>
+            </div>
+            <input type="file" id="fileInput" accept=".csv,.tsv,.txt,.xlsx,.xls" class="hidden" />
+            <div class="file-info" id="fileInfo">
+              <span class="fname" id="fileName"></span>
+              <span id="fileMeta"></span>
+              <button type="button" class="ghost" id="clearFileBtn">移除</button>
+            </div>
+
+            <div class="or-line">或者直接粘贴 CSV 文本</div>
+            <textarea class="paste" id="pasteInput" spellcheck="false" placeholder="id,name,amount,create_time&#10;1,张三,1200.50,2026-11-30 10:24:00&#10;2,O'Brien,3.2E+5,2026-12-01 09:00:00"></textarea>
+            <div class="row-actions">
+              <button type="button" id="parsePasteBtn" class="primary">解析粘贴内容</button>
+              <button type="button" id="sampleBtn">填入示例数据</button>
+              <button type="button" id="clearAllBtn">全部清空</button>
+            </div>
+          </section>
+
+          <!-- 2. 生成设置 -->
+          <section class="panel">
+            <div class="panel-head">
+              <span class="step-no">STEP 2</span>
+              <h2>生成设置</h2>
+            </div>
+            <div class="form-grid">
+              <div class="field">
+                <label class="lbl" for="tableName">目标表名</label>
+                <input type="text" id="tableName" value="my_table" spellcheck="false" autocomplete="off" />
+                <div class="note">可写 schema 前缀，如 dwd.my_table</div>
+              </div>
+              <div class="field">
+                <label class="lbl" for="batchSize">每条 INSERT 的行数</label>
+                <select id="batchSize">
+                  <option value="100">100 行 / 条</option>
+                  <option value="200" selected>200 行 / 条</option>
+                  <option value="500">500 行 / 条</option>
+                  <option value="1000">1000 行 / 条</option>
+                  <option value="0">全部放一条（不分批）</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="lbl" for="delimiter">分隔符</label>
+                <select id="delimiter">
+                  <option value="auto" selected>自动识别</option>
+                  <option value=",">逗号 ,</option>
+                  <option value="&#9;">制表符 Tab</option>
+                  <option value=";">分号 ;</option>
+                </select>
+              </div>
+              <div class="field">
+                <label class="lbl" for="quoteStyle">列名引用符</label>
+                <select id="quoteStyle">
+                  <option value="none" selected>不加引用符</option>
+                  <option value="double">双引号 "col"（Trino / PostgreSQL）</option>
+                  <option value="backtick">反引号 `col`（MySQL）</option>
+                </select>
+              </div>
+            </div>
+            <label class="checkline">
+              <input type="checkbox" id="hasHeader" checked />
+              <span>第一行是表头<small>关掉后自动生成 col_1、col_2 … 作为列名，第一行按数据处理</small></span>
+            </label>
+            <label class="checkline">
+              <input type="checkbox" id="withCreate" />
+              <span>附带生成 CREATE TABLE 参考语句<small>按推断类型拼，仅供参考，落库前请按目标表结构核对</small></span>
+            </label>
+          </section>
+
+          <!-- 3. 列与类型 -->
+          <section class="panel" id="colPanel">
+            <div class="panel-head">
+              <span class="step-no">STEP 3</span>
+              <h2>列名与类型</h2>
+              <span class="hint">类型自动推断，可改；列名可直接编辑</span>
+            </div>
+            <div id="colArea"><div class="empty-note">还没有数据。先在 STEP 1 导入文件或粘贴 CSV。</div></div>
+          </section>
+
+          <!-- 4. 数据预览 -->
+          <section class="panel" id="previewPanel">
+            <div class="panel-head">
+              <span class="step-no">STEP 4</span>
+              <h2>数据预览</h2>
+              <span class="hint" id="previewHint"></span>
+            </div>
+            <div id="previewArea"><div class="empty-note">解析后在这里预览前 20 行，确认数据没被读歪。</div></div>
+          </section>
+        </div>
+
+        <div class="col-out">
+          <section class="panel">
+            <div class="panel-head">
+              <span class="step-no">OUTPUT</span>
+              <h2>生成的 INSERT</h2>
+            </div>
+            <div class="err-box" id="errBox"></div>
+            <div class="warn-box" id="warnBox"></div>
+            <div class="stats-line" id="statsLine">尚未生成</div>
+            <div class="sql-box"><pre id="sqlOut"><span class="placeholder">导入数据后点下方「生成 INSERT」，SQL 会出现在这里。</span></pre></div>
+            <div class="gen-row">
+              <button type="button" class="primary" id="genBtn" disabled>生成 INSERT</button>
+            </div>
+            <div class="out-actions">
+              <button type="button" id="copyBtn" disabled>复制 SQL</button>
+              <button type="button" id="downloadBtn" disabled>下载 .sql 文件</button>
+            </div>
+          </section>
+          <footer class="page-foot">提示：Excel 打开过的 CSV，长数字（如 18 位编号）可能已被截断成科学计数法且精度丢失——这类损伤生成器救不回来，导入前最好用原始导出文件。</footer>
+        </div>
+      </div>
+    </div>
+
+    <script>
+    (function () {
+      "use strict";
+
+      var $ = function (id) { return document.getElementById(id); };
+      var els = {
+        dropzone: $("dropzone"), fileInput: $("fileInput"),
+        fileInfo: $("fileInfo"), fileName: $("fileName"), fileMeta: $("fileMeta"),
+        clearFileBtn: $("clearFileBtn"),
+        pasteInput: $("pasteInput"), parsePasteBtn: $("parsePasteBtn"),
+        sampleBtn: $("sampleBtn"), clearAllBtn: $("clearAllBtn"),
+        tableName: $("tableName"), batchSize: $("batchSize"),
+        delimiter: $("delimiter"), quoteStyle: $("quoteStyle"),
+        hasHeader: $("hasHeader"), withCreate: $("withCreate"),
+        colArea: $("colArea"), previewArea: $("previewArea"), previewHint: $("previewHint"),
+        errBox: $("errBox"), warnBox: $("warnBox"), statsLine: $("statsLine"),
+        sqlOut: $("sqlOut"), genBtn: $("genBtn"),
+        copyBtn: $("copyBtn"), downloadBtn: $("downloadBtn")
+      };
+
+      // state: { headers: [str], rows: [[str]], colMeta: [{name, inferred, override, nulls}] }
+      var state = null;
+      var currentSQL = "";
+      var lastRawRows = null, lastSource = "";
+
+      /* ---------- CSV parsing ---------- */
+      function detectDelimiter(text) {
+        var firstLine = text.split(/\r\n|\r|\n/, 1)[0] || "";
+        // count candidates outside quotes
+        var counts = { ",": 0, "\t": 0, ";": 0 }, inQ = false;
+        for (var i = 0; i < firstLine.length; i++) {
+          var ch = firstLine[i];
+          if (ch === '"') { if (inQ && firstLine[i + 1] === '"') { i++; } else { inQ = !inQ; } }
+          else if (!inQ && counts.hasOwnProperty(ch)) counts[ch]++;
+        }
+        var best = ",", bestN = -1;
+        for (var k in counts) { if (counts[k] > bestN) { bestN = counts[k]; best = k; } }
+        return best;
+      }
+
+      function parseDelimited(text, delim) {
+        var rows = [], row = [], field = "", inQ = false, i, ch;
+        text = text.replace(/^\uFEFF/, "");
+        for (i = 0; i < text.length; i++) {
+          ch = text[i];
+          if (inQ) {
+            if (ch === '"') {
+              if (text[i + 1] === '"') { field += '"'; i++; }
+              else inQ = false;
+            } else field += ch;
+          } else if (ch === '"') {
+            inQ = true;
+          } else if (ch === delim) {
+            row.push(field); field = "";
+          } else if (ch === "\n" || ch === "\r") {
+            if (ch === "\r" && text[i + 1] === "\n") i++;
+            row.push(field); field = "";
+            rows.push(row); row = [];
+          } else field += ch;
+        }
+        if (field !== "" || row.length > 0) { row.push(field); rows.push(row); }
+        // drop trailing fully-empty rows
+        while (rows.length && rows[rows.length - 1].length === 1 && rows[rows.length - 1][0] === "") rows.pop();
+        return rows;
+      }
+
+      /* ---------- number / date helpers ---------- */
+      var RE_INT = /^-?\d+$/;
+      var RE_DEC = /^-?(\d+\.\d*|\.\d+)$/;
+      var RE_SCI = /^-?\d+(\.\d+)?[eE][+-]?\d+$/;
+      var RE_DATE = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/;
+      var RE_DT = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})[ T](\d{1,2}):(\d{2})(?::(\d{2}))?$/;
+
+      function isNumericStr(s) { return RE_INT.test(s) || RE_DEC.test(s) || RE_SCI.test(s); }
+
+      function expandSci(s) {
+        if (!RE_SCI.test(s)) return s;
+        var neg = false;
+        if (s[0] === "-") { neg = true; s = s.slice(1); }
+        var parts = s.split(/[eE]/);
+        var mant = parts[0], exp = parseInt(parts[1], 10);
+        var dot = mant.indexOf(".");
+        var intPart = dot === -1 ? mant : mant.slice(0, dot);
+        var fracPart = dot === -1 ? "" : mant.slice(dot + 1);
+        var digits = intPart + fracPart;
+        var pointPos = intPart.length + exp;
+        var out;
+        if (pointPos <= 0) out = "0." + zeros(-pointPos) + digits;
+        else if (pointPos >= digits.length) out = digits + zeros(pointPos - digits.length);
+        else out = digits.slice(0, pointPos) + "." + digits.slice(pointPos);
+        // trim trailing zeros in fraction
+        if (out.indexOf(".") !== -1) out = out.replace(/0+$/, "").replace(/\.$/, "");
+        return (neg ? "-" : "") + out;
+      }
+      function zeros(n) { var s = ""; while (n-- > 0) s += "0"; return s; }
+      function pad2(n) { return (n < 10 ? "0" : "") + n; }
+
+      function classifyValue(s) {
+        if (RE_INT.test(s)) return "int";
+        if (RE_DEC.test(s) || RE_SCI.test(s)) return "dec";
+        if (RE_DATE.test(s)) return "date";
+        if (RE_DT.test(s)) return "datetime";
+        return "text";
+      }
+
+      function inferColumn(values) {
+        var kinds = {}, nulls = 0;
+        for (var i = 0; i < values.length; i++) {
+          var v = values[i];
+          if (v === "") { nulls++; continue; }
+          kinds[classifyValue(v)] = true;
+        }
+        var ks = Object.keys(kinds);
+        var type = "text";
+        if (ks.length === 0) type = "text";
+        else if (ks.length === 1) type = ks[0];
+        else if (kinds.int && kinds.dec && ks.length === 2) type = "dec";
+        else if (kinds.date && kinds.datetime && ks.length === 2) type = "datetime";
+        else type = "text";
+        return { type: type, nulls: nulls };
+      }
+
+      var TYPE_LABEL = { int: "整数", dec: "小数", date: "日期", datetime: "日期时间", text: "文本" };
+      var TYPE_SQL = { int: "BIGINT", dec: "DECIMAL(20,6)", date: "DATE", datetime: "TIMESTAMP", text: "VARCHAR" };
+
+      /* ---------- value formatting ---------- */
+      function sqlString(s) { return "'" + s.replace(/'/g, "''") + "'"; }
+
+      function formatValue(raw, type) {
+        var v = raw;
+        if (v === "") return "NULL";
+        if (type === "int" || type === "dec") {
+          var t = v.replace(/,/g, ""); // tolerate thousands separators in numeric cells
+          if (isNumericStr(t)) return expandSci(t);
+          return sqlString(v);
+        }
+        if (type === "date") {
+          var m = v.match(RE_DATE);
+          if (m) return sqlString(m[1] + "-" + pad2(+m[2]) + "-" + pad2(+m[3]));
+          return sqlString(v);
+        }
+        if (type === "datetime") {
+          var d = v.match(RE_DT);
+          if (d) return sqlString(d[1] + "-" + pad2(+d[2]) + "-" + pad2(+d[3]) + " " + pad2(+d[4]) + ":" + d[5] + ":" + (d[6] || "00"));
+          var d2 = v.match(RE_DATE);
+          if (d2) return sqlString(d2[1] + "-" + pad2(+d2[2]) + "-" + pad2(+d2[3]) + " 00:00:00");
+          return sqlString(v);
+        }
+        return sqlString(v);
+      }
+
+      function quoteIdent(name) {
+        var q = els.quoteStyle.value;
+        if (q === "double") return '"' + name.replace(/"/g, '""') + '"';
+        if (q === "backtick") return "`" + name.replace(/`/g, "``") + "`";
+        return name;
+      }
+
+      /* ---------- ingest ---------- */
+      function ingest(rawRows, sourceLabel) {
+        clearMessages();
+        if (!rawRows || rawRows.length === 0) { showError("没有读到任何数据，文件或粘贴内容是空的。"); return; }
+        var hasHeader = els.hasHeader.checked;
+        var width = 0, i, j;
+        for (i = 0; i < rawRows.length; i++) width = Math.max(width, rawRows[i].length);
+        if (width === 0) { showError("没有读到任何列。"); return; }
+
+        var headers, dataRows, ragged = 0;
+        if (hasHeader) {
+          headers = rawRows[0].slice();
+          dataRows = rawRows.slice(1);
+        } else {
+          headers = [];
+          dataRows = rawRows;
+        }
+        // normalize widths
+        for (i = 0; i < dataRows.length; i++) {
+          if (dataRows[i].length !== width) ragged++;
+          while (dataRows[i].length < width) dataRows[i].push("");
+          if (dataRows[i].length > width) dataRows[i] = dataRows[i].slice(0, width);
+        }
+        while (headers.length < width) headers.push("");
+        // drop rows that are entirely empty
+        dataRows = dataRows.filter(function (r) { return r.some(function (c) { return c !== ""; }); });
+
+        var warnings = [];
+        var seenNames = {}, colMeta = [];
+        for (j = 0; j < width; j++) {
+          var name = (headers[j] || "").trim();
+          if (!hasHeader) name = "col_" + (j + 1);
+          if (name === "") { name = "col_" + (j + 1); warnings.push("第 " + (j + 1) + " 列表头为空，已自动命名为 " + name + "。"); }
+          if (seenNames[name]) { var nn = name + "_" + (j + 1); warnings.push("列名「" + name + "」重复，已改名为 " + nn + "。"); name = nn; }
+          seenNames[name] = true;
+          var colVals = dataRows.map(function (r) { return r[j]; });
+          var inf = inferColumn(colVals);
+          colMeta.push({ name: name, inferred: inf.type, override: "", nulls: inf.nulls });
+        }
+        if (ragged > 0) warnings.push("有 " + ragged + " 行的列数和表头对不齐，已自动补空 / 截断，请在预览里核对。");
+        if (dataRows.length === 0) { showError("只有表头、没有数据行，生成不了 INSERT。"); state = null; renderAll(); return; }
+        if (dataRows.length > 50000) warnings.push("数据共 " + dataRows.length + " 行，量比较大，生成和复制可能稍慢。");
+
+        lastRawRows = rawRows.map(function (r) { return r.slice(); });
+        lastSource = sourceLabel || "";
+        state = { headers: headers, rows: dataRows, colMeta: colMeta, source: sourceLabel || "" };
+        collectDataWarnings(warnings);
+        renderAll();
+        generate();
+        if (warnings.length) showWarnings(warnings);
+      }
+
+      function collectDataWarnings(warnings) {
+        var sciCount = 0, longNumCols = {};
+        for (var i = 0; i < state.rows.length; i++) {
+          for (var j = 0; j < state.rows[i].length; j++) {
+            var v = state.rows[i][j];
+            if (RE_SCI.test(v)) sciCount++;
+            if (/^\d{16,}$/.test(v)) longNumCols[state.colMeta[j].name] = true;
+          }
+        }
+        if (sciCount > 0) warnings.push("检测到 " + sciCount + " 个科学计数法数值（如 3.2E+5），已自动展开为完整数字；但如果原值是超过 15 位的长编号，Excel 可能已经把精度弄丢了，展开也救不回。");
+        var ln = Object.keys(longNumCols);
+        if (ln.length) warnings.push("列「" + ln.join("」「") + "」里有 16 位以上的纯数字：这类长编号一旦被 Excel 打开过，后几位可能已经变成 0，请和源头核对。");
+      }
+
+      /* ---------- rendering ---------- */
+      function esc(s) {
+        return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      }
+
+      function renderAll() { renderCols(); renderPreview(); updateGenEnabled(); }
+
+      function renderCols() {
+        if (!state) {
+          els.colArea.innerHTML = '<div class="empty-note">还没有数据。先在 STEP 1 导入文件或粘贴 CSV。</div>';
+          return;
+        }
+        var html = '<div class="table-scroll"><table><thead><tr><th style="width:44px">#</th><th>列名（可编辑）</th><th>类型</th><th class="num">空值</th><th>样例</th></tr></thead><tbody>';
+        for (var j = 0; j < state.colMeta.length; j++) {
+          var m = state.colMeta[j];
+          var sample = "";
+          for (var i = 0; i < state.rows.length; i++) { if (state.rows[i][j] !== "") { sample = state.rows[i][j]; break; } }
+          html += "<tr><td class='mono'>" + (j + 1) + "</td>" +
+            "<td><input class='col-name-input' data-col='" + j + "' value='" + esc(m.name) + "' spellcheck='false' /></td>" +
+            "<td><select class='type-sel' data-col='" + j + "'>" +
+              "<option value='' " + (m.override === "" ? "selected" : "") + ">自动：" + TYPE_LABEL[m.inferred] + "</option>" +
+              ["int", "dec", "date", "datetime", "text"].map(function (t) {
+                return "<option value='" + t + "' " + (m.override === t ? "selected" : "") + ">" + TYPE_LABEL[t] + "</option>";
+              }).join("") +
+            "</select></td>" +
+            "<td class='num'>" + m.nulls + "</td>" +
+            "<td class='mono'>" + esc(sample.length > 28 ? sample.slice(0, 28) + "…" : sample) + "</td></tr>";
+        }
+        html += "</tbody></table></div>";
+        els.colArea.innerHTML = html;
+        var inputs = els.colArea.querySelectorAll(".col-name-input");
+        for (var a = 0; a < inputs.length; a++) inputs[a].addEventListener("input", onColNameChange);
+        var sels = els.colArea.querySelectorAll(".type-sel");
+        for (var b = 0; b < sels.length; b++) sels[b].addEventListener("change", onTypeChange);
+      }
+
+      function onColNameChange(e) {
+        var j = +e.target.getAttribute("data-col");
+        state.colMeta[j].name = e.target.value.trim() || ("col_" + (j + 1));
+        generate();
+      }
+      function onTypeChange(e) {
+        var j = +e.target.getAttribute("data-col");
+        state.colMeta[j].override = e.target.value;
+        generate();
+      }
+
+      function renderPreview() {
+        if (!state) {
+          els.previewArea.innerHTML = '<div class="empty-note">解析后在这里预览前 20 行，确认数据没被读歪。</div>';
+          els.previewHint.textContent = "";
+          return;
+        }
+        var n = Math.min(20, state.rows.length);
+        els.previewHint.textContent = "共 " + state.rows.length + " 行 × " + state.colMeta.length + " 列";
+        var html = '<div class="table-scroll"><table><thead><tr>';
+        state.colMeta.forEach(function (m) { html += "<th>" + esc(m.name) + ' <span class="type-tag">' + TYPE_LABEL[m.override || m.inferred] + "</span></th>"; });
+        html += "</tr></thead><tbody>";
+        for (var i = 0; i < n; i++) {
+          html += "<tr>";
+          for (var j = 0; j < state.colMeta.length; j++) {
+            var v = state.rows[i][j];
+            html += v === "" ? "<td class='null-cell'>NULL</td>" : "<td class='mono'>" + esc(v) + "</td>";
+          }
+          html += "</tr>";
+        }
+        html += "</tbody></table></div>";
+        if (state.rows.length > n) html += '<div class="note" style="font-size:12px;color:var(--ink-3);margin-top:6px">仅预览前 ' + n + " 行，生成时包含全部 " + state.rows.length + " 行。</div>";
+        els.previewArea.innerHTML = html;
+      }
+
+      function updateGenEnabled() {
+        var ok = !!state;
+        els.genBtn.disabled = !ok;
+        els.copyBtn.disabled = !ok || !currentSQL;
+        els.downloadBtn.disabled = !ok || !currentSQL;
+      }
+
+      /* ---------- SQL generation ---------- */
+      function effectiveType(m) { return m.override || m.inferred; }
+
+      function generate() {
+        if (!state) return;
+        clearMessagesSoft();
+        var table = els.tableName.value.trim();
+        if (!table) { showError("请先填目标表名。"); currentSQL = ""; renderSQLOut(); updateGenEnabled(); return; }
+        var batch = parseInt(els.batchSize.value, 10);
+        var cols = state.colMeta.map(function (m) { return quoteIdent(m.name); });
+        var types = state.colMeta.map(effectiveType);
+        var lines = [];
+
+        if (els.withCreate.checked) {
+          lines.push("-- 建表参考（按推断类型生成，落库前请核对）");
+          lines.push("CREATE TABLE " + table + " (");
+          state.colMeta.forEach(function (m, idx) {
+            lines.push("    " + quoteIdent(m.name) + " " + TYPE_SQL[effectiveType(m)] + (idx < state.colMeta.length - 1 ? "," : ""));
+          });
+          lines.push(");");
+          lines.push("");
+        }
+
+        var total = state.rows.length;
+        var per = batch === 0 ? total : batch;
+        var stmtCount = 0;
+        for (var start = 0; start < total; start += per) {
+          var end = Math.min(start + per, total);
+          lines.push("INSERT INTO " + table + " (" + cols.join(", ") + ") VALUES");
+          var tuples = [];
+          for (var i = start; i < end; i++) {
+            var vals = [];
+            for (var j = 0; j < types.length; j++) vals.push(formatValue(state.rows[i][j], types[j]));
+            tuples.push("  (" + vals.join(", ") + ")");
+          }
+          lines.push(tuples.join(",\n") + ";");
+          stmtCount++;
+        }
+        currentSQL = lines.join("\n");
+        renderSQLOut();
+        els.statsLine.innerHTML =
+          "<span>数据行 <b>" + total + "</b></span>" +
+          "<span>列 <b>" + types.length + "</b></span>" +
+          "<span>INSERT 语句 <b>" + stmtCount + "</b> 条</span>" +
+          "<span>SQL 长度 <b>" + currentSQL.length.toLocaleString() + "</b> 字符</span>";
+        updateGenEnabled();
+      }
+
+      function renderSQLOut() {
+        if (!currentSQL) {
+          els.sqlOut.innerHTML = '<span class="placeholder">导入数据后点下方「生成 INSERT」，SQL 会出现在这里。</span>';
+          return;
+        }
+        var display = currentSQL;
+        var MAX = 60000;
+        if (display.length > MAX) display = display.slice(0, MAX) + "\n-- …… 预览已截断，复制 / 下载得到的是完整 SQL ……";
+        els.sqlOut.textContent = display;
+      }
+
+      /* ---------- messages ---------- */
+      function showError(msg) { els.errBox.textContent = msg; els.errBox.classList.add("show"); }
+      function showWarnings(list) {
+        els.warnBox.innerHTML = "<b>注意：</b><ul>" + list.map(function (w) { return "<li>" + esc(w) + "</li>"; }).join("") + "</ul>";
+        els.warnBox.classList.add("show");
+      }
+      function clearMessages() { els.errBox.classList.remove("show"); els.warnBox.classList.remove("show"); }
+      function clearMessagesSoft() { els.errBox.classList.remove("show"); }
+
+      /* ---------- file / paste input ---------- */
+      function handleFile(file) {
+        if (!file) return;
+        var name = file.name || "未命名";
+        var lower = name.toLowerCase();
+        els.fileName.textContent = name;
+        els.fileMeta.textContent = "(" + (file.size / 1024).toFixed(1) + " KB)";
+        els.fileInfo.classList.add("show");
+        if (/\.(xlsx|xls)$/.test(lower)) {
+          if (typeof XLSX === "undefined") { showError("Excel 解析库没加载成功（可能断网），请改用 CSV 文件或直接粘贴。"); return; }
+          var reader = new FileReader();
+          reader.onload = function (e) {
+            try {
+              var wb = XLSX.read(new Uint8Array(e.target.result), { type: "array" });
+              var ws = wb.Sheets[wb.SheetNames[0]];
+              var rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "" });
+              rows = rows.map(function (r) { return r.map(function (c) { return c == null ? "" : String(c).trim(); }); });
+              ingest(rows, name);
+            } catch (err) { showError("Excel 文件读取失败：" + err.message); }
+          };
+          reader.readAsArrayBuffer(file);
+        } else {
+          var r2 = new FileReader();
+          r2.onload = function (e) {
+            var text = String(e.target.result || "");
+            var delim = els.delimiter.value === "auto" ? detectDelimiter(text) : els.delimiter.value;
+            var rows = parseDelimited(text, delim).map(function (r) { return r.map(function (c) { return c.trim(); }); });
+            ingest(rows, name);
+          };
+          r2.readAsText(file, "UTF-8");
+        }
+      }
+
+      els.dropzone.addEventListener("click", function () { els.fileInput.click(); });
+      els.dropzone.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); els.fileInput.click(); } });
+      els.fileInput.addEventListener("change", function () { handleFile(els.fileInput.files[0]); els.fileInput.value = ""; });
+      ["dragenter", "dragover"].forEach(function (ev) {
+        els.dropzone.addEventListener(ev, function (e) { e.preventDefault(); els.dropzone.classList.add("dragging"); });
+      });
+      ["dragleave", "drop"].forEach(function (ev) {
+        els.dropzone.addEventListener(ev, function (e) { e.preventDefault(); els.dropzone.classList.remove("dragging"); });
+      });
+      els.dropzone.addEventListener("drop", function (e) {
+        var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        handleFile(f);
+      });
+      els.clearFileBtn.addEventListener("click", function () {
+        els.fileInfo.classList.remove("show");
+      });
+
+      els.parsePasteBtn.addEventListener("click", function () {
+        var text = els.pasteInput.value;
+        if (!text.trim()) { showError("粘贴框是空的，先贴一段 CSV 进来。"); return; }
+        var delim = els.delimiter.value === "auto" ? detectDelimiter(text) : els.delimiter.value;
+        var rows = parseDelimited(text, delim).map(function (r) { return r.map(function (c) { return c.trim(); }); });
+        els.fileInfo.classList.remove("show");
+        ingest(rows, "粘贴内容");
+      });
+
+      els.sampleBtn.addEventListener("click", function () {
+        els.pasteInput.value =
+          "user_id,user_name,amount,order_no,create_time,remark\n" +
+          "1001,张三,1200.50,202612010001,2026-12-01 09:15:30,首单\n" +
+          "1002,O'Brien,3.2E+5,202612010002,2026-12-01 10:02:11,\n" +
+          "1003,李四,-86.75,202612010003,2026/12/1 11:40:05,\"含,逗号的备注\"\n" +
+          "1004,王五,0,202612010004,2026-12-01,";
+        els.tableName.value = "dwd_order_demo";
+        els.parsePasteBtn.click();
+      });
+
+      els.clearAllBtn.addEventListener("click", function () {
+        state = null; currentSQL = "";
+        els.pasteInput.value = "";
+        els.fileInfo.classList.remove("show");
+        clearMessages();
+        els.statsLine.textContent = "尚未生成";
+        renderSQLOut(); renderAll();
+      });
+
+      /* ---------- settings → regenerate ---------- */
+      ["tableName", "batchSize", "quoteStyle", "withCreate"].forEach(function (id) {
+        els[id].addEventListener("change", function () { if (state) generate(); });
+      });
+      els.tableName.addEventListener("input", function () { if (state) generate(); });
+      els.hasHeader.addEventListener("change", function () {
+        if (lastRawRows) ingest(lastRawRows, lastSource);
+      });
+
+      els.genBtn.addEventListener("click", generate);
+
+      els.copyBtn.addEventListener("click", function () {
+        if (!currentSQL) return;
+        function done() {
+          var old = els.copyBtn.textContent;
+          els.copyBtn.textContent = "已复制 ✓";
+          els.copyBtn.classList.add("copied");
+          setTimeout(function () { els.copyBtn.textContent = old; els.copyBtn.classList.remove("copied"); }, 1600);
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(currentSQL).then(done, function () { fallbackCopy(); done(); });
+        } else { fallbackCopy(); done(); }
+        function fallbackCopy() {
+          var ta = document.createElement("textarea");
+          ta.value = currentSQL; ta.style.position = "fixed"; ta.style.opacity = "0";
+          document.body.appendChild(ta); ta.select();
+          try { document.execCommand("copy"); } catch (e) {}
+          document.body.removeChild(ta);
+        }
+      });
+
+      els.downloadBtn.addEventListener("click", function () {
+        if (!currentSQL) return;
+        var blob = new Blob([currentSQL], { type: "text/sql;charset=utf-8" });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        var tname = (els.tableName.value.trim() || "table").replace(/[^\w.-]+/g, "_");
+        a.href = url; a.download = "insert_" + tname + ".sql";
+        document.body.appendChild(a); a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 2000);
+      });
+
+      renderAll();
+    })();
+    </script>
+  </body>
+</html>
