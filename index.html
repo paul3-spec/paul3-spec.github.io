@@ -170,7 +170,13 @@
         background: transparent; padding: 4px 6px; font-family: var(--mono); font-size: 12.5px; min-height: 2rem;
       }
       .col-name-input:hover, .col-name-input:focus { border-color: var(--line); background: var(--surface); outline: none; }
-      select.type-sel { min-height: 2rem; padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 13px; }
+      select.type-sel, select.quote-sel { min-height: 2rem; padding: 2px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 13px; }
+      .bulk-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; font-size: 13px; color: var(--ink-2); }
+      .bulk-row button { min-height: 2rem; padding: 2px 10px; font-size: 13px; }
+      td.inc-cell { text-align: center; }
+      .col-inc { width: 20px; height: 20px; accent-color: var(--accent); cursor: pointer; }
+      tbody tr.excluded td:not(.inc-cell) { opacity: .5; }
+      .excl { opacity: .45; }
       .type-tag { font-family: var(--mono); font-size: 11.5px; color: var(--ink-2); }
       .null-cell { color: var(--ink-3); font-style: italic; }
       .empty-note { padding: 18px 12px; text-align: center; color: var(--ink-3); font-size: 13.5px; }
@@ -204,7 +210,7 @@
     <div class="wrap">
       <header class="page-head">
         <h1>CSV 转 INSERT 生成器</h1>
-        <p>把 CSV / Excel 文件变成<b>可直接执行的 INSERT 语句</b>：自动推断列类型、多值批量插入、科学计数法自动展开、单引号自动转义、空值转 NULL。所有处理都在本机浏览器里完成。</p>
+        <p>把 CSV / Excel 文件变成<b>可直接执行的 INSERT 语句</b>：自动推断列类型、多值批量插入、科学计数法自动展开、单引号自动转义、空值转 NULL；每个字段的引号也能手动改——加单引号、加双引号或去掉引号；还能逐个指定哪些字段生成、哪些字段不生成。所有处理都在本机浏览器里完成。</p>
       </header>
 
       <div class="layout">
@@ -292,7 +298,7 @@
             <div class="panel-head">
               <span class="step-no">STEP 3</span>
               <h2>列名与类型</h2>
-              <span class="hint">类型自动推断，可改；列名可直接编辑</span>
+              <span class="hint">类型自动推断，可改；列名可直接编辑；引号可逐列改，也可整批设置；取消勾选的字段不生成</span>
             </div>
             <div id="colArea"><div class="empty-note">还没有数据。先在 STEP 1 导入文件或粘贴 CSV。</div></div>
           </section>
@@ -459,9 +465,18 @@
       /* ---------- value formatting ---------- */
       function sqlString(s) { return "'" + s.replace(/'/g, "''") + "'"; }
 
-      function formatValue(raw, type) {
+      function sqlDqString(s) { return '"' + s.replace(/"/g, '""') + '"'; }
+
+      // quote: "" = 跟随类型自动；"single" = 强制单引号；"double" = 强制双引号；"none" = 去掉引号原样输出
+      function formatValue(raw, type, quote) {
         var v = raw;
         if (v === "") return "NULL";
+        if (quote === "single") return sqlString(v);
+        if (quote === "double") return sqlDqString(v);
+        if (quote === "none") {
+          var bare = v.replace(/,/g, "");
+          return isNumericStr(bare) ? expandSci(bare) : v;
+        }
         if (type === "int" || type === "dec") {
           var t = v.replace(/,/g, ""); // tolerate thousands separators in numeric cells
           if (isNumericStr(t)) return expandSci(t);
@@ -526,7 +541,7 @@
           seenNames[name] = true;
           var colVals = dataRows.map(function (r) { return r[j]; });
           var inf = inferColumn(colVals);
-          colMeta.push({ name: name, inferred: inf.type, override: "", nulls: inf.nulls });
+          colMeta.push({ name: name, inferred: inf.type, override: "", quote: "", include: true, nulls: inf.nulls });
         }
         if (ragged > 0) warnings.push("有 " + ragged + " 行的列数和表头对不齐，已自动补空 / 截断，请在预览里核对。");
         if (dataRows.length === 0) { showError("只有表头、没有数据行，生成不了 INSERT。"); state = null; renderAll(); return; }
@@ -567,18 +582,34 @@
           els.colArea.innerHTML = '<div class="empty-note">还没有数据。先在 STEP 1 导入文件或粘贴 CSV。</div>';
           return;
         }
-        var html = '<div class="table-scroll"><table><thead><tr><th style="width:44px">#</th><th>列名（可编辑）</th><th>类型</th><th class="num">空值</th><th>样例</th></tr></thead><tbody>';
+        var html = '<div class="bulk-row"><span>全部字段引号：</span>' +
+          '<button type="button" data-bulk-quote="">跟随类型（自动）</button>' +
+          '<button type="button" data-bulk-quote="single">加单引号 \'…\'</button>' +
+          '<button type="button" data-bulk-quote="double">加双引号 "…"</button>' +
+          '<button type="button" data-bulk-quote="none">去掉引号</button></div>' +
+          '<div class="bulk-row"><span>全部字段生成：</span>' +
+          '<button type="button" data-bulk-inc="1">全部生成</button>' +
+          '<button type="button" data-bulk-inc="0">全部不生成</button>' +
+          '<span style="color:var(--ink-3);font-size:12.5px">取消勾选的字段不会出现在 INSERT 里</span></div>' +
+          '<div class="table-scroll"><table><thead><tr><th style="width:44px">#</th><th>生成</th><th>列名（可编辑）</th><th>类型</th><th>引号</th><th class="num">空值</th><th>样例</th></tr></thead><tbody>';
         for (var j = 0; j < state.colMeta.length; j++) {
           var m = state.colMeta[j];
           var sample = "";
           for (var i = 0; i < state.rows.length; i++) { if (state.rows[i][j] !== "") { sample = state.rows[i][j]; break; } }
-          html += "<tr><td class='mono'>" + (j + 1) + "</td>" +
+          html += "<tr" + (m.include === false ? " class='excluded'" : "") + "><td class='mono'>" + (j + 1) + "</td>" +
+            "<td class='inc-cell'><input type='checkbox' class='col-inc' data-col='" + j + "'" + (m.include === false ? "" : " checked") + " aria-label='是否生成字段 " + esc(m.name) + "' /></td>" +
             "<td><input class='col-name-input' data-col='" + j + "' value='" + esc(m.name) + "' spellcheck='false' /></td>" +
             "<td><select class='type-sel' data-col='" + j + "'>" +
               "<option value='' " + (m.override === "" ? "selected" : "") + ">自动：" + TYPE_LABEL[m.inferred] + "</option>" +
               ["int", "dec", "date", "datetime", "text"].map(function (t) {
                 return "<option value='" + t + "' " + (m.override === t ? "selected" : "") + ">" + TYPE_LABEL[t] + "</option>";
               }).join("") +
+            "</select></td>" +
+            "<td><select class='quote-sel' data-col='" + j + "'>" +
+              "<option value='' " + (m.quote === "" ? "selected" : "") + ">自动</option>" +
+              "<option value='single' " + (m.quote === "single" ? "selected" : "") + ">单引号 '…'</option>" +
+              "<option value='double' " + (m.quote === "double" ? "selected" : "") + ">双引号 \"…\"</option>" +
+              "<option value='none' " + (m.quote === "none" ? "selected" : "") + ">不加引号</option>" +
             "</select></td>" +
             "<td class='num'>" + m.nulls + "</td>" +
             "<td class='mono'>" + esc(sample.length > 28 ? sample.slice(0, 28) + "…" : sample) + "</td></tr>";
@@ -589,6 +620,14 @@
         for (var a = 0; a < inputs.length; a++) inputs[a].addEventListener("input", onColNameChange);
         var sels = els.colArea.querySelectorAll(".type-sel");
         for (var b = 0; b < sels.length; b++) sels[b].addEventListener("change", onTypeChange);
+        var qsels = els.colArea.querySelectorAll(".quote-sel");
+        for (var c = 0; c < qsels.length; c++) qsels[c].addEventListener("change", onQuoteChange);
+        var bulkBtns = els.colArea.querySelectorAll("[data-bulk-quote]");
+        for (var d = 0; d < bulkBtns.length; d++) bulkBtns[d].addEventListener("click", onBulkQuote);
+        var incs = els.colArea.querySelectorAll(".col-inc");
+        for (var f = 0; f < incs.length; f++) incs[f].addEventListener("change", onIncludeChange);
+        var bulkInc = els.colArea.querySelectorAll("[data-bulk-inc]");
+        for (var g = 0; g < bulkInc.length; g++) bulkInc[g].addEventListener("click", onBulkInclude);
       }
 
       function onColNameChange(e) {
@@ -601,6 +640,29 @@
         state.colMeta[j].override = e.target.value;
         generate();
       }
+      function onQuoteChange(e) {
+        var j = +e.target.getAttribute("data-col");
+        state.colMeta[j].quote = e.target.value;
+        generate();
+      }
+      function onBulkQuote(e) {
+        var q = e.target.getAttribute("data-bulk-quote");
+        state.colMeta.forEach(function (m) { m.quote = q; });
+        renderCols();
+        generate();
+      }
+      function onIncludeChange(e) {
+        var j = +e.target.getAttribute("data-col");
+        state.colMeta[j].include = e.target.checked;
+        renderCols();
+        generate();
+      }
+      function onBulkInclude(e) {
+        var inc = e.target.getAttribute("data-bulk-inc") === "1";
+        state.colMeta.forEach(function (m) { m.include = inc; });
+        renderCols();
+        generate();
+      }
 
       function renderPreview() {
         if (!state) {
@@ -611,13 +673,17 @@
         var n = Math.min(20, state.rows.length);
         els.previewHint.textContent = "共 " + state.rows.length + " 行 × " + state.colMeta.length + " 列";
         var html = '<div class="table-scroll"><table><thead><tr>';
-        state.colMeta.forEach(function (m) { html += "<th>" + esc(m.name) + ' <span class="type-tag">' + TYPE_LABEL[m.override || m.inferred] + "</span></th>"; });
+        state.colMeta.forEach(function (m) {
+          var ex = m.include === false;
+          html += "<th" + (ex ? " class='excl'" : "") + ">" + esc(m.name) + ' <span class="type-tag">' + TYPE_LABEL[m.override || m.inferred] + (ex ? " · 不生成" : "") + "</span></th>";
+        });
         html += "</tr></thead><tbody>";
         for (var i = 0; i < n; i++) {
           html += "<tr>";
           for (var j = 0; j < state.colMeta.length; j++) {
             var v = state.rows[i][j];
-            html += v === "" ? "<td class='null-cell'>NULL</td>" : "<td class='mono'>" + esc(v) + "</td>";
+            var exCls = state.colMeta[j].include === false ? " excl" : "";
+            html += v === "" ? "<td class='null-cell" + exCls + "'>NULL</td>" : "<td class='mono" + exCls + "'>" + esc(v) + "</td>";
           }
           html += "</tr>";
         }
@@ -642,15 +708,24 @@
         var table = els.tableName.value.trim();
         if (!table) { showError("请先填目标表名。"); currentSQL = ""; renderSQLOut(); updateGenEnabled(); return; }
         var batch = parseInt(els.batchSize.value, 10);
-        var cols = state.colMeta.map(function (m) { return quoteIdent(m.name); });
-        var types = state.colMeta.map(effectiveType);
+        var incIdx = [];
+        state.colMeta.forEach(function (m, idx) { if (m.include !== false) incIdx.push(idx); });
+        if (incIdx.length === 0) {
+          showError("所有字段都被取消生成了，至少勾选一个字段才能生成 INSERT。");
+          currentSQL = ""; renderSQLOut();
+          els.statsLine.textContent = "尚未生成";
+          updateGenEnabled();
+          return;
+        }
+        var cols = incIdx.map(function (idx) { return quoteIdent(state.colMeta[idx].name); });
         var lines = [];
 
         if (els.withCreate.checked) {
           lines.push("-- 建表参考（按推断类型生成，落库前请核对）");
           lines.push("CREATE TABLE " + table + " (");
-          state.colMeta.forEach(function (m, idx) {
-            lines.push("    " + quoteIdent(m.name) + " " + TYPE_SQL[effectiveType(m)] + (idx < state.colMeta.length - 1 ? "," : ""));
+          incIdx.forEach(function (ci, k) {
+            var m = state.colMeta[ci];
+            lines.push("    " + quoteIdent(m.name) + " " + TYPE_SQL[effectiveType(m)] + (k < incIdx.length - 1 ? "," : ""));
           });
           lines.push(");");
           lines.push("");
@@ -665,7 +740,10 @@
           var tuples = [];
           for (var i = start; i < end; i++) {
             var vals = [];
-            for (var j = 0; j < types.length; j++) vals.push(formatValue(state.rows[i][j], types[j]));
+            for (var j = 0; j < incIdx.length; j++) {
+              var ci = incIdx[j];
+              vals.push(formatValue(state.rows[i][ci], effectiveType(state.colMeta[ci]), state.colMeta[ci].quote));
+            }
             tuples.push("  (" + vals.join(", ") + ")");
           }
           lines.push(tuples.join(",\n") + ";");
@@ -675,7 +753,7 @@
         renderSQLOut();
         els.statsLine.innerHTML =
           "<span>数据行 <b>" + total + "</b></span>" +
-          "<span>列 <b>" + types.length + "</b></span>" +
+          "<span>列 <b>" + incIdx.length + "</b>" + (incIdx.length < state.colMeta.length ? "（共 " + state.colMeta.length + " 列，已排除 " + (state.colMeta.length - incIdx.length) + " 列）" : "") + "</span>" +
           "<span>INSERT 语句 <b>" + stmtCount + "</b> 条</span>" +
           "<span>SQL 长度 <b>" + currentSQL.length.toLocaleString() + "</b> 字符</span>";
         updateGenEnabled();
