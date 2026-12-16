@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="light dark" />
     <link rel="icon" href="data:," />
     <title>CSV转INSERT生成器</title>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
     <style>
       :root {
         --bg: #f2f3f1;
@@ -115,6 +115,32 @@
       .file-info .fname { font-weight: 600; word-break: break-all; }
       .file-info button { margin-left: auto; }
 
+      /* sheet picker */
+      .sheet-picker {
+        display: none; margin-top: 10px; padding: 12px;
+        border: 1px solid var(--accent); border-radius: 8px;
+        background: var(--accent-soft);
+      }
+      .sheet-picker.show { display: block; }
+      .sheet-picker-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; margin-bottom: 9px; }
+      .sheet-picker-label { font-weight: 700; font-size: 14px; }
+      .sheet-picker-hint { color: var(--ink-2); font-size: 12.5px; }
+      .sheet-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+      .sheet-tab {
+        min-height: 2.5rem; padding: 6px 12px; border-radius: 8px;
+        border: 1px solid var(--line); background: var(--surface);
+        cursor: pointer; font-size: 14px; text-align: left;
+        max-width: 100%; overflow-wrap: anywhere;
+      }
+      .sheet-tab:hover { border-color: var(--accent); }
+      .sheet-tab.active {
+        background: var(--accent); border-color: var(--accent);
+        color: var(--accent-ink); font-weight: 700;
+      }
+      .sheet-tab .sheet-dim { display: block; font-size: 11.5px; font-weight: 400; opacity: .78; margin-top: 1px; }
+      .sheet-current { margin-top: 9px; font-size: 13px; color: var(--ink-2); }
+      .sheet-current b { color: var(--ink); overflow-wrap: anywhere; }
+
       .or-line { display: flex; align-items: center; gap: 10px; color: var(--ink-3); font-size: 12.5px; margin: 14px 0 10px; }
       .or-line::before, .or-line::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 
@@ -210,7 +236,7 @@
     <div class="wrap">
       <header class="page-head">
         <h1>CSV 转 INSERT 生成器</h1>
-        <p>把 CSV / Excel 文件变成<b>可直接执行的 INSERT 语句</b>：自动推断列类型、多值批量插入、科学计数法自动展开、单引号自动转义、空值转 NULL；每个字段的引号也能手动改——加单引号、加双引号或去掉引号；还能逐个指定哪些字段生成、哪些字段不生成。所有处理都在本机浏览器里完成。</p>
+        <p>把 CSV / Excel 文件变成<b>可直接执行的 INSERT 语句</b>：Excel 有多个工作表时可先挑选要用哪个 Sheet 的数据；自动推断列类型、多值批量插入、科学计数法自动展开、单引号自动转义、空值转 NULL；每个字段的引号也能手动改——加单引号、加双引号或去掉引号；还能逐个指定哪些字段生成、哪些字段不生成。所有处理都在本机浏览器里完成。</p>
       </header>
 
       <div class="layout">
@@ -225,13 +251,21 @@
 
             <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="选择或拖入数据文件">
               <div class="dz-title">把文件拖到这里，或点这里选择</div>
-              <div class="dz-sub">支持 CSV、TSV、Excel（.xlsx / .xls），只读第一个工作表</div>
+              <div class="dz-sub">支持 CSV、TSV、Excel（.xlsx / .xls）；Excel 多个工作表时，上传后可挑选 Sheet</div>
             </div>
             <input type="file" id="fileInput" accept=".csv,.tsv,.txt,.xlsx,.xls" class="hidden" />
             <div class="file-info" id="fileInfo">
               <span class="fname" id="fileName"></span>
               <span id="fileMeta"></span>
               <button type="button" class="ghost" id="clearFileBtn">移除</button>
+            </div>
+            <div class="sheet-picker" id="sheetPicker">
+              <div class="sheet-picker-head">
+                <span class="sheet-picker-label">选择工作表（Sheet）</span>
+                <span class="sheet-picker-hint" id="sheetHint"></span>
+              </div>
+              <div class="sheet-tabs" id="sheetTabs" role="tablist" aria-label="选择要使用的工作表"></div>
+              <div class="sheet-current" id="sheetCurrent"></div>
             </div>
 
             <div class="or-line">或者直接粘贴 CSV 文本</div>
@@ -354,6 +388,8 @@
         dropzone: $("dropzone"), fileInput: $("fileInput"),
         fileInfo: $("fileInfo"), fileName: $("fileName"), fileMeta: $("fileMeta"),
         clearFileBtn: $("clearFileBtn"),
+        sheetPicker: $("sheetPicker"), sheetTabs: $("sheetTabs"),
+        sheetHint: $("sheetHint"), sheetCurrent: $("sheetCurrent"),
         pasteInput: $("pasteInput"), parsePasteBtn: $("parsePasteBtn"),
         sampleBtn: $("sampleBtn"), clearAllBtn: $("clearAllBtn"),
         tableName: $("tableName"), batchSize: $("batchSize"),
@@ -369,6 +405,8 @@
       var state = null;
       var currentSQL = "";
       var lastRawRows = null, lastSource = "";
+      // Excel workbook kept in memory so the user can switch sheets without re-uploading
+      var workbook = null, workbookFileName = "", workbookSizeLabel = "", currentSheetName = "";
 
       /* ---------- CSV parsing ---------- */
       function detectDelimiter(text) {
@@ -788,6 +826,92 @@
       function clearMessages() { els.errBox.classList.remove("show"); els.warnBox.classList.remove("show"); }
       function clearMessagesSoft() { els.errBox.classList.remove("show"); }
 
+      /* ---------- Excel sheet picker ---------- */
+      function sheetDimsLabel(ws) {
+        if (!ws || !ws["!ref"]) return "空表";
+        try {
+          var range = XLSX.utils.decode_range(ws["!ref"]);
+          var rowCount = range.e.r - range.s.r + 1;
+          var colCount = range.e.c - range.s.c + 1;
+          return rowCount + " 行 × " + colCount + " 列";
+        } catch (e) { return ""; }
+      }
+
+      function hideSheetPicker() {
+        workbook = null;
+        workbookFileName = "";
+        workbookSizeLabel = "";
+        currentSheetName = "";
+        els.sheetTabs.innerHTML = "";
+        els.sheetHint.textContent = "";
+        els.sheetCurrent.textContent = "";
+        els.sheetPicker.classList.remove("show");
+      }
+
+      function renderSheetPicker() {
+        if (!workbook || !workbook.SheetNames || workbook.SheetNames.length === 0) {
+          els.sheetPicker.classList.remove("show");
+          return;
+        }
+        var names = workbook.SheetNames;
+        els.sheetHint.textContent = names.length > 1
+          ? "这个文件有 " + names.length + " 个工作表，点一个就用哪个的数据"
+          : "这个文件只有 1 个工作表";
+        els.sheetTabs.innerHTML = "";
+        names.forEach(function (sheetName) {
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "sheet-tab" + (sheetName === currentSheetName ? " active" : "");
+          btn.setAttribute("role", "tab");
+          btn.setAttribute("aria-selected", sheetName === currentSheetName ? "true" : "false");
+          var title = document.createElement("span");
+          title.textContent = sheetName;
+          btn.appendChild(title);
+          var dim = document.createElement("span");
+          dim.className = "sheet-dim";
+          dim.textContent = sheetDimsLabel(workbook.Sheets[sheetName]);
+          btn.appendChild(dim);
+          btn.addEventListener("click", function () { loadSheet(sheetName); });
+          els.sheetTabs.appendChild(btn);
+        });
+        els.sheetCurrent.innerHTML = "";
+        var curLabel = document.createTextNode("当前使用：");
+        var curName = document.createElement("b");
+        curName.textContent = currentSheetName;
+        els.sheetCurrent.appendChild(curLabel);
+        els.sheetCurrent.appendChild(curName);
+        if (names.length > 1) {
+          els.sheetCurrent.appendChild(document.createTextNode("。切换工作表会按新表重新推断列名与类型，引号和「生成」勾选会重置。"));
+        }
+        els.sheetPicker.classList.add("show");
+      }
+
+      function loadSheet(sheetName) {
+        if (!workbook || !workbook.Sheets[sheetName]) return;
+        currentSheetName = sheetName;
+        renderSheetPicker();
+        els.fileMeta.textContent = workbookSizeLabel + " · Sheet：" + sheetName;
+        var rows;
+        try {
+          rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { header: 1, raw: false, defval: "" });
+        } catch (err) {
+          showError("工作表「" + sheetName + "」读取失败：" + err.message);
+          return;
+        }
+        rows = rows.map(function (r) { return r.map(function (c) { return c == null ? "" : String(c).trim(); }); });
+        var hasAnyValue = rows.some(function (r) { return r.some(function (c) { return c !== ""; }); });
+        if (!hasAnyValue) {
+          state = null; currentSQL = ""; lastRawRows = null;
+          lastSource = workbookFileName + " / " + sheetName;
+          clearMessages();
+          els.statsLine.textContent = "尚未生成";
+          renderSQLOut(); renderAll();
+          showError("工作表「" + sheetName + "」是空的，没有数据。请在上方选其他工作表。");
+          return;
+        }
+        ingest(rows, workbookFileName + " / " + sheetName);
+      }
+
       /* ---------- file / paste input ---------- */
       function handleFile(file) {
         if (!file) return;
@@ -797,19 +921,26 @@
         els.fileMeta.textContent = "(" + (file.size / 1024).toFixed(1) + " KB)";
         els.fileInfo.classList.add("show");
         if (/\.(xlsx|xls)$/.test(lower)) {
-          if (typeof XLSX === "undefined") { showError("Excel 解析库没加载成功（可能断网），请改用 CSV 文件或直接粘贴。"); return; }
+          if (typeof XLSX === "undefined") { hideSheetPicker(); showError("Excel 解析库没加载成功（可能断网），请改用 CSV 文件或直接粘贴。"); return; }
           var reader = new FileReader();
           reader.onload = function (e) {
             try {
               var wb = XLSX.read(new Uint8Array(e.target.result), { type: "array" });
-              var ws = wb.Sheets[wb.SheetNames[0]];
-              var rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: "" });
-              rows = rows.map(function (r) { return r.map(function (c) { return c == null ? "" : String(c).trim(); }); });
-              ingest(rows, name);
-            } catch (err) { showError("Excel 文件读取失败：" + err.message); }
+              if (!wb.SheetNames || wb.SheetNames.length === 0) {
+                hideSheetPicker();
+                showError("这个 Excel 文件里没有工作表。");
+                return;
+              }
+              workbook = wb;
+              workbookFileName = name;
+              workbookSizeLabel = "(" + (file.size / 1024).toFixed(1) + " KB)";
+              // Default to the first sheet (same as before); user can switch above.
+              loadSheet(wb.SheetNames[0]);
+            } catch (err) { hideSheetPicker(); showError("Excel 文件读取失败：" + err.message); }
           };
           reader.readAsArrayBuffer(file);
         } else {
+          hideSheetPicker();
           var r2 = new FileReader();
           r2.onload = function (e) {
             var text = String(e.target.result || "");
@@ -836,6 +967,7 @@
       });
       els.clearFileBtn.addEventListener("click", function () {
         els.fileInfo.classList.remove("show");
+        hideSheetPicker();
       });
 
       els.parsePasteBtn.addEventListener("click", function () {
@@ -844,6 +976,7 @@
         var delim = els.delimiter.value === "auto" ? detectDelimiter(text) : els.delimiter.value;
         var rows = parseDelimited(text, delim).map(function (r) { return r.map(function (c) { return c.trim(); }); });
         els.fileInfo.classList.remove("show");
+        hideSheetPicker();
         ingest(rows, "粘贴内容");
       });
 
@@ -859,9 +992,10 @@
       });
 
       els.clearAllBtn.addEventListener("click", function () {
-        state = null; currentSQL = "";
+        state = null; currentSQL = ""; lastRawRows = null; lastSource = "";
         els.pasteInput.value = "";
         els.fileInfo.classList.remove("show");
+        hideSheetPicker();
         clearMessages();
         els.statsLine.textContent = "尚未生成";
         renderSQLOut(); renderAll();
